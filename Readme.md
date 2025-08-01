@@ -4,12 +4,11 @@ SLER is a rule generator that automatically discovers new query rewrite rules fo
 
 ## Publications
 
-Yuan Zhang, Yuxing Chen, Yuekun Yu, Jingbin Huang, Rui Mao, Anqun Pan, Lixiong Zheng, Jianbin Qin. 2025. AMR2: Standardized Enumeration and Learning-to-Rank for Efficient Query Rewrite Rule Discovery. (In submission to VLDB).
+Yuan Zhang, Yuxing Chen, Yuekun Yu, Jingbin Huang, Rui Mao, Anqun Pan, Lixiong Zheng, Jianbin Qin. 2025. Efficient Query Rewrite Rule Discovery via Standardized Enumeration and Learning-to-Rank. (In submission to VLDB).
 
 ## CodeBase
 
-This codebase includes the source code and testing scripts for the paper AMR2: Standardized Enumeration and Learning-to-Rank for Efficient Query Rewrite Rule Discovery.
-
+This codebase includes the source code and testing scripts for the paper Efficient Query Rewrite Rule Discovery via Standardized Enumeration and Learning-to-Rank.
 ```
 text
 |-- click-to-run/    # Click-to-run scripts for SLER.
