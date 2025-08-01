@@ -1,0 +1,2 @@
+sler_data/rules/6t6n.txt filter=lfs diff=lfs merge=lfs -text
+sler_data/dump/base/gitlab/application_settings.csv filter=lfs diff=lfs merge=lfs -text
