@@ -1,0 +1,10 @@
+rootProject.name = 'sler'
+include 'common', 'sql'
+include 'stmt'
+include 'superopt'
+include 'testbed'
+include 'spes'
+include 'demo'
+
+include 'click-to-run'
+include 'python'
