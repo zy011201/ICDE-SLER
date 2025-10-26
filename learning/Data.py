@@ -1,25 +1,30 @@
 import pandas as pd
-from Feature import parse_sql_rules, extract_all_features
+import numpy as np
+from Feature import parse_sql_rules, extract_all_features 
 
 def prepare_data(input_file, output_dir):
-    # 加载规则并提取特征
     rules = parse_sql_rules(input_file)
     features_data = extract_all_features(rules)
+    
     df = pd.DataFrame(features_data)
     
-    # 二值标签：前 32 条为 1，其余为 0
+    np.random.seed(42) 
     df['label'] = 0
     df.iloc[:32, df.columns.get_loc('label')] = 1
     
-    # 保存
-    df.to_csv(f'{output_dir}/X_train.csv', index=False)
+    df.drop('label', axis=1).to_csv(f'{output_dir}/X_train.csv', index=False)
+    
     df[['label']].to_csv(f'{output_dir}/y_train.csv', index=False)
+    
+   
+    from sklearn.metrics import ndcg_score
+    y_true = df['label'].values
+    y_score = np.random.rand(len(y_true)) 
+    ndcg = ndcg_score([y_true], [y_score], k=32)
     
     return df
 
 if __name__ == "__main__":
-    input_file = "/home/zy/sler/sler_data/rules/data/rules-datare.txt"  # 绝对路径
-    output_dir = "/home/zy/sler/python/data"  # 绝对路径，确保有写权限
-    prepare_data(input_file, output_dir)
-
-
+    input_file = "/home/sler/sler_data/rules/data/rules-datare.txt" 
+    output_dir = "/home/sler/learning/data"  
+    df = prepare_data(input_file, output_dir)
