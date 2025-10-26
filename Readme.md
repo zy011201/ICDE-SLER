@@ -4,7 +4,7 @@ SLER is a rule generator that automatically discovers new query rewrite rules fo
 
 ## Publications
 
-Yuan Zhang, Yuxing Chen, Yuekun Yu, Jingbin Huang, Rui Mao, Anqun Pan, Lixiong Zheng, Jianbin Qin. 2025. Efficient Query Rewrite Rule Discovery via Standardized Enumeration and Learning-to-Rank. (In submission to VLDB).
+Yuan Zhang, Yuxing Chen, Yuekun Yu, Jingbin Huang, Rui Mao, Anqun Pan, Lixiong Zheng, Jianbin Qin. 2025. Efficient Query Rewrite Rule Discovery via Standardized Enumeration and Learning-to-Rank. (In submission to ICDE).
 
 ## CodeBase
 
@@ -53,7 +53,8 @@ bash gradle compileJava
 
 This section outlines the SLER workflow, including:
 
-- Rule discovery with standardized enumeration  
+- Rule discovery with standardized enumeration
+- Template filtering based on ranker model
 - Rewriting queries using discovered rules  
 - Evaluating rewritten queries  
 - Training and predicting rule rankings using Python scripts  
@@ -62,7 +63,41 @@ The full procedure may take several days, primarily due to rule discovery.
 
 ### Discover Rules
 
-SLER employs a standardized rule enumeration process to generate a non-redundant rule base, followed by a learning-to-rank model for rule prioritization.
+SLER employs a standardized rule enumeration process to generate a non-redundant rule base, followed by a learning-to-rank model for rule prioritization.During template enumeration, you can choose whether to use template filtering to reduce the enumeration time.
+
+#### Select Template Filter
+
+Modify `EnumRule.java` to select whether to use template filtering
+
+```java
+int exitCode = process.waitFor();
+if (exitCode != 0) {
+    System.err.println("Python prediction failed with exit code " + exitCode + ". Command: " + pb.command());
+    System.err.println("Full Python output: " + outputBuilder.toString().trim());
+    throw new RuntimeException("Python prediction failed. See diagnostics above.");
+}
+System.out.println("Python prediction completed, scores in " + absOutputCsv + ". Log excerpt: " + outputBuilder.toString().trim().substring(0, 400) + "...");
+
+// 加载分数并选 Top
+List<Pair<Pair<Fragment, Fragment>, Double>> scoredPairs = new ArrayList<>();
+try (BufferedReader reader = Files.newBufferedReader(absOutputCsv)) {
+    reader.readLine();  
+    String line;
+    while ((line = reader.readLine()) != null) {
+        String[] fields = line.split(",");
+        if (fields.length < 2) continue;
+        int ruleId = Integer.parseInt(fields[0]);
+        double score = Double.parseDouble(fields[1]);
+        if (ruleId < allPairs.size()) {
+            scoredPairs.add(Pair.of(allPairs.get(ruleId), score));
+        }
+    }
+}
+scoredPairs.sort((p1, p2) -> Double.compare(p2.getRight(), p1.getRight()));
+List<Pair<Fragment, Fragment>> topPairs = scoredPairs.subList(0, Math.min(400, scoredPairs.size())).stream()
+    .map(Pair::getLeft).collect(Collectors.toList());
+double avgScore = scoredPairs.subList(0, Math.min(400, scoredPairs.size())).stream().mapToDouble(Pair::getRight).average().orElse(0);
+```
 
 #### Generating Standardized Rule Library
 
