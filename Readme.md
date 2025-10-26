@@ -78,7 +78,7 @@ if (exitCode != 0) {
 }
 System.out.println("Python prediction completed, scores in " + absOutputCsv + ". Log excerpt: " + outputBuilder.toString().trim().substring(0, 400) + "...");
 
-// 加载分数并选 Top
+// Load the scores and select Top
 List<Pair<Pair<Fragment, Fragment>, Double>> scoredPairs = new ArrayList<>();
 try (BufferedReader reader = Files.newBufferedReader(absOutputCsv)) {
     reader.readLine();  
