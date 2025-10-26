@@ -12,9 +12,14 @@ import sler.superopt.fragment.FragmentSupportSPES;
 import sler.superopt.fragment.SymbolNaming;
 import sler.superopt.substitution.Substitution;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStreamReader;
 import java.io.IOException;
+import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths; 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
@@ -27,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.*;
 
 import static java.lang.Integer.parseInt;
 import static sler.common.utils.ListSupport.map;
@@ -171,32 +177,127 @@ public class EnumRule implements Runner {
       Files.copy(prevCheckpoint, checkpoint);
     }
 
-    final int totalPairs = (numTemplates * (numTemplates + 1)) >> 1;
-    final int myPairs = totalPairs / numWorker + (totalPairs % numWorker > workerIndex ? 1 : 0);
+    List<Pair<Fragment, Fragment>> allPairs = new ArrayList<>();
+    for (int i = 0; i < numTemplates; ++i) {
+        for (int j = i; j < numTemplates; ++j) {
+            final int ordinal = ordinal(numTemplates, i, j);
+            if (isCompleted(completed, ordinal)) continue;
+            if (!isOwned(ordinal)) continue;
+            final Fragment f0 = templates.get(i), f1 = templates.get(j);
+            allPairs.add(Pair.of(f0, f1));
+        }
+    }
+    final int numPairs = allPairs.size();
+    System.out.println("Generated " + numPairs + " template pairs for prediction.");
 
-    latch = new CountDownLatch(myPairs);
-    threadPool = Executors.newFixedThreadPool(parallelism);
+    Path inputCsv = checkpoint.getParent().resolve("input_pairs.csv");
+    Path absInputCsv = inputCsv.toAbsolutePath();  
+    try (PrintWriter writer = new PrintWriter(inputCsv.toFile())) {
+        writer.println("source_template,target_template");
+        for (Pair<Fragment, Fragment> pair : allPairs) {
+            String sourceStr = pair.getLeft().stringify(SymbolNaming.mk());
+            String targetStr = pair.getRight().stringify(SymbolNaming.mk());
+            sourceStr = sourceStr.replace("\"", "\\\"").replace("\n", "\\n");
+            targetStr = targetStr.replace("\"", "\\\"").replace("\n", "\\n");
+            writer.printf("\"%s\",\"%s\"\n", sourceStr, targetStr);
+        }
+    }
+    System.out.println("Input CSV generated: " + absInputCsv + " (rows: " + numPairs + ")");
 
-    try (final ProgressBar pb = new ProgressBar("Candidates", myPairs)) {
-      progressBar = pb;
+    Path outputCsv = checkpoint.getParent().resolve("scores.csv");
+    Path absOutputCsv = outputCsv.toAbsolutePath();
+    ProcessBuilder pb = new ProcessBuilder(
+        "learning3", "/home/sler/learning/predict.py", 
+        absInputCsv.toString(), 
+        "/home/sler/learning/model/model.pkl", 
+        absOutputCsv.toString()  
+    );
+    pb.redirectErrorStream(true);
+    pb.directory(new File("/home/sler/learning"));  
+    Process process = pb.start();
 
-       for (int i = 0; i < numTemplates; ++i) {
-           final int ordinal = ordinal(numTemplates, i, i);
-           if (isCompleted(completed, ordinal)) continue;
-           if (!isOwned(ordinal)) continue;
-           if (i < iBegin || (i == iBegin && i < jBegin)) continue;
+    StringBuilder outputBuilder = new StringBuilder();
+    try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+        String line;
+        while ((line = reader.readLine()) != null) {
+            outputBuilder.append(line).append("\n");
+            if (verbosity >= 3) System.out.println("learning output: " + line);
+        }
+    }
+
+    int exitCode = process.waitFor();
+    if (exitCode != 0) {
+        System.err.println("learning prediction failed with exit code " + exitCode + ". Command: " + pb.command());
+        System.err.println("Full learning output: " + outputBuilder.toString().trim());
+        throw new RuntimeException("learning prediction failed. See diagnostics above.");
+    }
+    System.out.println("learning prediction completed, scores in " + absOutputCsv + ". Log excerpt: " + outputBuilder.toString().trim().substring(0, 400) + "...");
+
+    List<Pair<Pair<Fragment, Fragment>, Double>> scoredPairs = new ArrayList<>();
+    try (BufferedReader reader = Files.newBufferedReader(absOutputCsv)) {
+        reader.readLine();  
+        String line;
+        while ((line = reader.readLine()) != null) {
+            String[] fields = line.split(",");
+            if (fields.length < 2) continue;
+            int ruleId = Integer.parseInt(fields[0]);
+            double score = Double.parseDouble(fields[1]);
+            if (ruleId < allPairs.size()) {
+                scoredPairs.add(Pair.of(allPairs.get(ruleId), score));
+            }
+        }
+    }
+    scoredPairs.sort((p1, p2) -> Double.compare(p2.getRight(), p1.getRight()));
+    List<Pair<Fragment, Fragment>> topPairs = scoredPairs.subList(0, Math.min(400, scoredPairs.size())).stream()
+        .map(Pair::getLeft).collect(Collectors.toList());
+    double avgScore = scoredPairs.subList(0, Math.min(400, scoredPairs.size())).stream().mapToDouble(Pair::getRight).average().orElse(0);
+    System.out.println("Selected Top-400 pairs for enumeration (total " + topPairs.size() + "). Average score: " + avgScore);
 
 
-          final Fragment f0 = templates.get(i), f1 = templates.get(i);
+    final int topNumPairs = topPairs.size();
+    try (final ProgressBar pb2 = new ProgressBar("Candidates", topNumPairs)) {
+        progressBar = pb2;
 
-           if (verbosity >= 4) {
-             System.out.printf("%d,%d\n", i, i);
-             System.out.println(f0);
-             System.out.println(f1);
-           }
+        latch = new CountDownLatch(topNumPairs);
+        threadPool = Executors.newFixedThreadPool(parallelism);
 
-           final int x = i, y = i;
-           threadPool.submit(() -> enumerate(f0, f1, x, y));
+        for (Pair<Fragment, Fragment> pair : topPairs) {
+            final Fragment f0 = pair.getLeft(), f1 = pair.getRight();
+            threadPool.submit(() -> enumerate(f0, f1, -1, -1));
+        }
+
+        latch.await();
+        threadPool.shutdown();
+    }
+
+    
+
+    // final int totalPairs = (numTemplates * (numTemplates + 1)) >> 1;
+    // final int myPairs = totalPairs / numWorker + (totalPairs % numWorker > workerIndex ? 1 : 0);
+
+    // latch = new CountDownLatch(myPairs);
+    // threadPool = Executors.newFixedThreadPool(parallelism);
+
+    // try (final ProgressBar pb = new ProgressBar("Candidates", myPairs)) {
+    //   progressBar = pb;
+
+    //    for (int i = 0; i < numTemplates; ++i) {
+    //        final int ordinal = ordinal(numTemplates, i, i);
+    //        if (isCompleted(completed, ordinal)) continue;
+    //        if (!isOwned(ordinal)) continue;
+    //        if (i < iBegin || (i == iBegin && i < jBegin)) continue;
+
+
+    //       final Fragment f0 = templates.get(i), f1 = templates.get(i);
+
+    //        if (verbosity >= 4) {
+    //          System.out.printf("%d,%d\n", i, i);
+    //          System.out.println(f0);
+    //          System.out.println(f1);
+    //        }
+
+    //        final int x = i, y = i;
+    //        threadPool.submit(() -> enumerate(f0, f1, x, y));
          
        }
       // 获取模板库
